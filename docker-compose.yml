@@ -1,0 +1,108 @@
+#===========================================================
+# DOCKER COMPOSE - MINIO SERVICE
+#===========================================================
+
+
+services:
+  minio:
+    image: ${MINIO_IMAGE:-quay.io/minio/aistor/minio:latest}
+    pull_policy: ${MINIO_PULL_POLICY:-missing}
+    container_name: ${MINIO_CONTAINER_NAME:-fealq_minio}
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - |
+        set -eu
+
+        exec minio server \
+          --license /minio.license \
+          --address ":$${MINIO_API_PORT}" \
+          --console-address ":$${MINIO_CONSOLE_PORT}" \
+          /data
+    ports:
+      - "${MINIO_API_PORT}:${MINIO_API_PORT}"
+      - "${MINIO_CONSOLE_PORT}:${MINIO_CONSOLE_PORT}"
+    volumes:
+      - minio_data:/data
+      - ./minio.license:/minio.license:ro
+    environment:
+      MINIO_API_PORT: ${MINIO_API_PORT:?MINIO_API_PORT is required}
+      MINIO_CONSOLE_PORT: ${MINIO_CONSOLE_PORT:?MINIO_CONSOLE_PORT is required}
+      MINIO_LICENSE_KEY: ${MINIO_LICENSE_KEY:?MINIO_LICENSE_KEY is required}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+    networks:
+      - fealq-network
+
+  minio-init:
+    image: ${MINIO_MC_IMAGE:-quay.io/minio/aistor/mc:latest}
+    pull_policy: ${MINIO_MC_PULL_POLICY:-missing}
+    container_name: ${MINIO_INIT_CONTAINER_NAME:-fealq_minio-init}
+    depends_on:
+      - minio
+    restart: "no"
+    environment:
+      MINIO_API_PORT: ${MINIO_API_PORT:?MINIO_API_PORT is required}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_PUBLIC_PATHS: ${MINIO_PUBLIC_PATHS:-}
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - |
+        set -eu
+
+        echo "Waiting for MinIO API..."
+        until mc alias set local "http://minio:$${MINIO_API_PORT}" "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" >/dev/null 2>&1 && mc ls local >/dev/null 2>&1; do
+          sleep 2
+        done
+
+        if [ -z "$${MINIO_PUBLIC_PATHS}" ]; then
+          echo "MINIO_PUBLIC_PATHS is empty. No public bucket or prefix policy will be applied."
+          exit 0
+        fi
+
+        old_ifs="$${IFS}"
+        IFS=","
+        set -- $${MINIO_PUBLIC_PATHS}
+        IFS="$${old_ifs}"
+
+        for public_path do
+          public_path="$$(printf '%s' "$${public_path}" | tr -d '[:space:]')"
+          [ -n "$${public_path}" ] || continue
+
+          bucket="$${public_path%%/*}"
+          if [ -z "$${bucket}" ]; then
+            echo "Skipping invalid public path: $${public_path}"
+            continue
+          fi
+
+          echo "Ensuring bucket exists: $${bucket}"
+          mc mb --ignore-existing "local/$${bucket}"
+
+          echo "Applying anonymous download policy: $${public_path}"
+          mc anonymous set download "local/$${public_path}"
+          mc anonymous get "local/$${public_path}"
+        done
+    networks:
+      - fealq-network
+
+volumes:
+  minio_data:
+    name: ${MINIO_DATA_VOLUME:-fealq_minio_data}
+
+# ----------------------------------------
+# NETWORK LAYER - External (Pre-created)
+# ----------------------------------------
+# Network mode selected: Docker automatic/default IP.
+# Network existence confirmed: yes.
+# If provisioning a fresh server with this same mode, create it before deploy:
+# docker network create fealq-network
+# ----------------------------------------
+networks:
+  fealq-network:
+    external: true
+    name: ${DOCKER_NETWORK_NAME:-fealq-network}
