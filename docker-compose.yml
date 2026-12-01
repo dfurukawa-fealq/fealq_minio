@@ -17,7 +17,6 @@ services:
         set -eu
 
         exec minio server \
-          --license /minio.license \
           --address ":$${MINIO_API_PORT}" \
           --console-address ":$${MINIO_CONSOLE_PORT}" \
           /data
@@ -26,7 +25,6 @@ services:
       - "${MINIO_CONSOLE_PORT}:${MINIO_CONSOLE_PORT}"
     volumes:
       - minio_data:/data
-      - ./minio.license:/minio.license:ro
     environment:
       MINIO_API_PORT: ${MINIO_API_PORT:?MINIO_API_PORT is required}
       MINIO_CONSOLE_PORT: ${MINIO_CONSOLE_PORT:?MINIO_CONSOLE_PORT is required}
