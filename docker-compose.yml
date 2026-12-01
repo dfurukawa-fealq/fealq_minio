@@ -16,7 +16,10 @@ services:
       - |
         set -eu
 
+        printf '%s' "$${MINIO_LICENSE_KEY}" > /tmp/minio.license
+
         exec minio server \
+          --license /tmp/minio.license \
           --address ":$${MINIO_API_PORT}" \
           --console-address ":$${MINIO_CONSOLE_PORT}" \
           /data
